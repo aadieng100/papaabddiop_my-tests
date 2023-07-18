@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"time"
 )
 
 type User struct {
@@ -14,11 +15,13 @@ type User struct {
 
 func main() {
 	ln, err := net.Listen("tcp", "localhost:9090")
-	ch := make(chan User)
+	ch := make(chan User, 1000)
 	openConnections := make(map[net.Conn]bool)
 	if err != nil {
 		log.Fatal(err)
 	}
+	var History string
+	go histoire(ch, &History)
 	for {
 		conn, er := ln.Accept()
 		openConnections[conn] = false
@@ -26,28 +29,25 @@ func main() {
 		if er != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(openConnections)
-		go read(conn, ch, openConnections)
-		// go Write(ch)
+		go read(conn, ch, openConnections, &History)
 	}
 
 }
-func Write(ch chan User) {
-	for message := range ch {
-		fmt.Printf("%v:    %v", message.Name, message.message)
-	}
-}
-func read(conn net.Conn, ch chan User, openConnections map[net.Conn]bool) {
+
+func read(conn net.Conn, ch chan User, openConnections map[net.Conn]bool, h *string) {
+
 	name := make([]byte, 1024)
 	L, err := conn.Read(name)
 	openConnections[conn] = true
 	PreventUsers("", "join", conn, openConnections, string(name[:L-1]))
-	History(ch, conn)
 	if err != nil {
 		return
 	}
-	for {
 
+	conn.Write([]byte(*h))
+	fmt.Println("the h variable ", *h)
+	for {
+		conn.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name[:L-1]) + "]: "))
 		buff := make([]byte, 1024)
 		len, err := conn.Read(buff)
 		if err != nil {
@@ -57,9 +57,9 @@ func read(conn net.Conn, ch chan User, openConnections map[net.Conn]bool) {
 
 		}
 		ch <- User{
-			Name:     string(name),
+			Name:     "[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name[:L-1]) + "]: ",
 			ConnAdrr: conn,
-			message:  string(buff),
+			message:  string(buff[:len-1]),
 		}
 		PreventUsers(string(buff[:len]), "new sms", conn, openConnections, string(name[:L-1]))
 	}
@@ -69,21 +69,25 @@ func PreventUsers(s string, task string, conn net.Conn, openConnections map[net.
 		if item != conn && openConnections[item] {
 			switch task {
 			case "join":
-				item.Write([]byte(name + " joined the chat\n"))
+				item.Write([]byte(name + " joined the chat!\n"))
 			case "exit":
-				item.Write([]byte(name + " left the chat\n"))
+				item.Write([]byte(name + " left the chat!\n"))
 			default:
-				item.Write([]byte(name + ": " + s))
+				item.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name) + "]: " + s))
 			}
 
 		}
 	}
 }
-func History(ch chan User, conn net.Conn) {
-	fmt.Println("history function")
+
+func histoire(ch chan User, s *string) {
+	*s += "\t\tMessages History\n"
 	for c := range ch {
-		fmt.Println("looping")
-		conn.Write([]byte(c.Name + ":  " + c.message))
+		*s += c.Name + c.message + "\n"
 	}
-	fmt.Println("history function finished")
 }
+// func checkMessage(conn net.Conn) string {
+// 	conn.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name[:L-1]) + "]: "))
+// 	buff := make([]byte, 1024)
+// 	len, err := conn.Read(buff)
+// }
