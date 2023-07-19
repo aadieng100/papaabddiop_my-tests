@@ -1,25 +1,16 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"net"
+	"netcat/errors"
 	"time"
 )
 
-type User struct {
-	Name    string
-	message string
-}
-type Connexion struct {
-	Open bool
-	Name string
-}
-
 func main() {
 	ln, err := net.Listen("tcp", "localhost:9090")
-	ch := make(chan User, 1000)
-	openConnections := make(map[net.Conn]Connexion)
+	ch := make(chan errors.User, 1000)
+	openConnections := make(map[net.Conn]errors.Connexion)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -27,60 +18,77 @@ func main() {
 	go History(ch, &Historic)
 	for {
 		conn, er := ln.Accept()
-		openConnections[conn] = Connexion{Open: false, Name: ""}
-		conn.Write([]byte("bienvenu\n Enter your name:\t"))
 		if er != nil {
 			log.Fatal(err)
 		}
+		if errors.IsChatFull(openConnections) {
+			conn.Write([]byte("the chat is full CIAO\n"))
+			conn.Close()
+			continue
+		}
+		// read name and messages from
+		//the new user
 		go read(conn, ch, openConnections, &Historic)
 	}
 
 }
 
-func read(conn net.Conn, ch chan User, openConnections map[net.Conn]Connexion, h *string) {
+func read(conn net.Conn, ch chan errors.User, openConnections map[net.Conn]errors.Connexion, historic *string) {
+	// register the new user with open:false
+	// so that he can't get messages before inter his name
+	openConnections[conn] = errors.Connexion{Open: false, Name: ""}
 
-	name := make([]byte, 1024)
-	L, err := conn.Read(name)
-	openConnections[conn] = Connexion{Open: true, Name: string(name[:L-1])}
-	PreventUsers("", "join", conn, openConnections, string(name[:L-1]))
+
+	conn.Write([]byte("bienvenu\n Enter your name:\t"))
+	name, err := errors.CheckNAme(conn)
 	if err != nil {
 		return
 	}
+	//Now that we have the user's name
+	// turn open to true in order to let him receive new massages
+	openConnections[conn] = errors.Connexion{Open: true, Name: string(name)}
 
-	conn.Write([]byte(*h + "\n"))
-	fmt.Println("the h variable ", *h)
+	//Inform all clients the a new user join the chat
+	PreventUsers("", "join", conn, openConnections, string(name))
+
+	//Write the historic of messages of the new client
+	conn.Write([]byte(*historic + "\n"))
+
 	for {
-		conn.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name[:L-1]) + "]: "))
-		buff := make([]byte, 1024)
-		len, err := conn.Read(buff)
+		message, err := errors.CheckMessage(name, conn)
 		if err != nil {
-			PreventUsers("", "exit", conn, openConnections, string(name[:L-1]))
+			//the user left the chat
+			PreventUsers("", "exit", conn, openConnections, string(name))
 			c := openConnections[conn]
 			c.Open = false
 			break
 		}
-		ch <- User{
-			Name:    "\n[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name[:L-1]) + "]: ",
-			message: string(buff[:len-1]),
+		// register the new message in the channel
+		// so that the historic variable can receive it
+		ch <- errors.User{
+			Name:    "\n[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name) + "]: ",
+			Message: string(message),
 		}
-		PreventUsers(string(buff[:len]), "new sms", conn, openConnections, string(name[:L-1]))
+		//Send the new message to all connected clients
+		PreventUsers(string(message), "new sms", conn, openConnections, string(name))
 	}
 }
-func PreventUsers(s string, task string, conn net.Conn, openConnections map[net.Conn]Connexion, name string) {
-	fmt.Println("called")
+
+// This fonction inform all conneted clients if
+// an action occurs (join, leave, or new message)
+func PreventUsers(s string, task string, conn net.Conn, openConnections map[net.Conn]errors.Connexion, name string) {
+
 	for item := range openConnections {
-		fmt.Println("looping  ", openConnections[item].Open)
 		if item != conn && openConnections[item].Open {
-			fmt.Println("found")
 			switch task {
 			case "join":
 				item.Write([]byte("\n" + name + " joined the chat!\n"))
 				item.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(openConnections[item].Name) + "]: "))
 			case "exit":
-				item.Write([]byte("\n" + name + "left the chat!\n"))
+				item.Write([]byte("\n" + name + " left the chat!\n"))
 				item.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(openConnections[item].Name) + "]: "))
-			default:
-				item.Write([]byte("\n[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name) + "]: " + s))
+			default: //new message
+				item.Write([]byte("\n[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(name) + "]: " + s + "\n"))
 				item.Write([]byte("[" + string(time.Now().Format("2006-01-02 15:04:05")) + "] [" + string(openConnections[item].Name) + "]: "))
 			}
 
@@ -88,9 +96,11 @@ func PreventUsers(s string, task string, conn net.Conn, openConnections map[net.
 	}
 }
 
-func History(ch chan User, s *string) {
-	*s += "\t\tMessages History\n"
+// This function return the historic of discution
+// every new message write in the channel is add to the variable
+// Historic
+func History(ch chan errors.User, Historic *string) {
 	for c := range ch {
-		*s += c.Name + c.message
+		*Historic += c.Name + c.Message
 	}
 }
